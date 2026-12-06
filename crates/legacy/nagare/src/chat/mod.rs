@@ -139,7 +139,7 @@ impl ChatSession {
         &self,
         path: impl Into<std::path::PathBuf>,
     ) -> Result<(), ChatSessionError> {
-        self.checkpoint_file(path.into(), false).await
+        self.save_checkpoint_with_metadata(path, Vec::new()).await
     }
 
     /// Resumes an idle session on the same device with the same model, draft and context window.
@@ -150,14 +150,31 @@ impl ChatSession {
         &self,
         path: impl Into<std::path::PathBuf>,
     ) -> Result<(), ChatSessionError> {
-        self.checkpoint_file(path.into(), true).await
+        self.restore_checkpoint_with_metadata(path).await.map(drop)
+    }
+
+    /// Stores caller-owned continuation metadata in the same atomic checkpoint as the session.
+    pub async fn save_checkpoint_with_metadata(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+        metadata: Vec<u8>,
+    ) -> Result<(), ChatSessionError> {
+        self.checkpoint_file(path.into(), Some(metadata)).await.map(drop)
+    }
+
+    /// Restores the session and returns the caller-owned metadata saved with it.
+    pub async fn restore_checkpoint_with_metadata(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<Vec<u8>, ChatSessionError> {
+        self.checkpoint_file(path.into(), None).await
     }
 
     async fn checkpoint_file(
         &self,
         path: std::path::PathBuf,
-        restore: bool,
-    ) -> Result<(), ChatSessionError> {
+        save: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, ChatSessionError> {
         let idle = self.state.clone().lock_owned().await;
         if *idle != ChatSessionState::Idle {
             return Err(ChatSessionError::UnableToPerformOperationInCurrentState {});
@@ -169,12 +186,14 @@ impl ChatSession {
             let Instance::Token(session) = &mut *instance else {
                 return Err(ChatSessionError::backend("backend does not support local chat checkpoints"));
             };
-            if restore {
-                *history = session.restore_checkpoint(&path)?;
+            if let Some(data) = save {
+                session.save_checkpoint(&history, data, &path)?;
+                Ok(Vec::new())
             } else {
-                session.save_checkpoint(&history, &path)?;
+                let (restored, data) = session.restore_checkpoint(&path)?;
+                *history = restored;
+                Ok(data)
             }
-            Ok(())
         })
         .await
         .map_err(ChatSessionError::backend)?

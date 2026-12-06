@@ -84,31 +84,24 @@ async fn child() {
         ChatReplyConfig::default().with_token_limit(Some(80)).with_sampling_method(SamplingMethod::Greedy {});
     if phase == "restore" {
         let start = Instant::now();
-        session.restore_checkpoint(&path).await.unwrap();
+        let metadata = session.restore_checkpoint_with_metadata(&path).await.unwrap();
+        assert_eq!(metadata, b"room-local metadata");
         eprintln!("restore {:.3}s", start.elapsed().as_secs_f64());
         let history = session.messages().await;
         assert_eq!(serde_json::to_vec(&history).unwrap(), fs::read(dir.join("history")).unwrap());
         // Some GPU reductions can vary between executions. Separately from the
         // continuation check, compare every byte of the restored inference state.
         let roundtrip = dir.join("roundtrip");
-        session.save_checkpoint(&roundtrip).await.unwrap();
+        session.save_checkpoint_with_metadata(&roundtrip, metadata).await.unwrap();
         let digest = |path| -> blake3::Hash {
             let mut hash = blake3::Hasher::new();
             hash.update_reader(fs::File::open(path).unwrap()).unwrap();
             hash.finalize()
         };
         assert_eq!(digest(&path), digest(&roundtrip));
-        fs::remove_file(roundtrip).unwrap();
-        // Verify the full device state, including sparse-index tails, recurrent layers and
-        // tile padding, independently of the model's sampled answer.
-        let roundtrip = dir.join("roundtrip");
+        fs::remove_file(&roundtrip).unwrap();
         session.save_checkpoint(&roundtrip).await.unwrap();
-        let digest = |path| -> blake3::Hash {
-            let mut h = blake3::Hasher::new();
-            h.update_reader(fs::File::open(path).unwrap()).unwrap();
-            h.finalize()
-        };
-        assert_eq!(digest(&path), digest(&roundtrip));
+        assert!(session.restore_checkpoint_with_metadata(&roundtrip).await.unwrap().is_empty());
         fs::remove_file(roundtrip).unwrap();
     } else {
         let mut prompt = ChatMessage::user();
@@ -128,7 +121,7 @@ async fn child() {
         eprintln!("first {:?} TTFT {:.3}s", reply.message.text(), reply.stats.time_to_first_token.unwrap_or_default());
         fs::write(dir.join("history"), serde_json::to_vec(&session.messages().await).unwrap()).unwrap();
         let start = Instant::now();
-        session.save_checkpoint(&path).await.unwrap();
+        session.save_checkpoint_with_metadata(&path, b"room-local metadata".to_vec()).await.unwrap();
         eprintln!("save {:.3}s, {} bytes", start.elapsed().as_secs_f64(), fs::metadata(&path).unwrap().len());
     }
     let mut responses = Vec::new();

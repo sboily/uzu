@@ -18,6 +18,8 @@ const MAX_METADATA: u64 = 512 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Metadata {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    application_data: Vec<u8>,
     encoding_identity: [u8; 32],
     encoding: ContinuationCheckpoint,
     history: Vec<ChatMessage>,
@@ -59,6 +61,7 @@ impl Session {
     pub(crate) fn save_checkpoint(
         &mut self,
         history: &[ChatMessage],
+        application_data: Vec<u8>,
         path: &Path,
     ) -> Result<(), ChatSessionError> {
         let Encoding::Hanashi(encoding) = &self.encoding else {
@@ -68,6 +71,7 @@ impl Session {
             return Err(ChatSessionError::backend("no valid chat prefix to checkpoint"));
         }
         let metadata = serde_json::to_vec(&Metadata {
+            application_data,
             encoding_identity: self.encoding_identity,
             encoding: encoding.continuation_checkpoint(),
             history: history.to_owned(),
@@ -105,7 +109,7 @@ impl Session {
     pub(crate) fn restore_checkpoint(
         &mut self,
         path: &Path,
-    ) -> Result<Vec<ChatMessage>, ChatSessionError> {
+    ) -> Result<(Vec<ChatMessage>, Vec<u8>), ChatSessionError> {
         let Encoding::Hanashi(encoding) = &self.encoding else {
             return Err(ChatSessionError::backend("unsupported checkpoint encoding"));
         };
@@ -151,6 +155,6 @@ impl Session {
         self.image_extra_tokens = meta.image_extra_tokens;
         self.input = Default::default();
         self.prefix_valid = true;
-        Ok(meta.history)
+        Ok((meta.history, meta.application_data))
     }
 }
