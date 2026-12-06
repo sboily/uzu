@@ -60,6 +60,27 @@ pub struct DeltaNetState<B: Backend> {
 }
 
 impl<B: Backend> MixerState<B> for DeltaNetState<B> {
+    #[cfg(not(target_family = "wasm"))]
+    fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+        _length: u32,
+    ) -> std::io::Result<()> {
+        io.expect(2)?;
+        if matches!(io, crate::engine::language_model::checkpoint::Transfer::Save(_))
+            && (self.is_empty || self.suffix_status.is_some())
+        {
+            return Err(crate::engine::language_model::checkpoint::invalid("incomplete recurrent state"));
+        }
+        let size = crate::backends::common::Buffer::size(&self.conv_state);
+        io.buffer::<B>(context, &mut self.conv_state, 0..size)?;
+        let size = crate::backends::common::Buffer::size(&self.ssm_state);
+        io.buffer::<B>(context, &mut self.ssm_state, 0..size)?;
+        self.is_empty = false;
+        Ok(())
+    }
+
     fn prepare(
         &mut self,
         _context_length: u32,

@@ -50,6 +50,38 @@ pub struct NGramInjectionState<B: Backend> {
 }
 
 impl<B: Backend> NGramInjectionState<B> {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+    ) -> std::io::Result<()> {
+        use crate::engine::language_model::checkpoint::{Transfer, invalid};
+        if !self.pending_tokens.is_empty() || self.suffix_status.is_some() {
+            return Err(invalid("uncommitted n-gram state"));
+        }
+        let count = io.number(self.history.len() as u32)? as usize;
+        if count > self.history_length {
+            return Err(invalid("invalid n-gram history length"));
+        }
+        self.history.resize(count, 0);
+        for id in &mut self.history {
+            *id = io.number(*id)?;
+        }
+        let empty = io.number(u32::from(self.is_empty))?;
+        if empty > 1 {
+            return Err(invalid("invalid n-gram state flag"));
+        }
+        if matches!(io, Transfer::Load(_)) {
+            self.is_empty = empty != 0;
+        }
+        if !self.is_empty {
+            let size = self.conv_state.size();
+            io.buffer::<B>(context, &mut self.conv_state, 0..size)?;
+        }
+        Ok(())
+    }
+
     pub fn encode_accept(
         &mut self,
         accepted_indices: &[u32],

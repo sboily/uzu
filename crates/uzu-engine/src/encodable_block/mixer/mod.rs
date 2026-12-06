@@ -27,6 +27,14 @@ pub mod short_conv;
 
 // TODO(arch): This should be associated types on `Mixer`.
 pub trait MixerState<B: Backend>: Any + Send {
+    #[cfg(not(target_family = "wasm"))]
+    fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+        length: u32,
+    ) -> std::io::Result<()>;
+
     fn prepare(
         &mut self,
         context_length: u32,

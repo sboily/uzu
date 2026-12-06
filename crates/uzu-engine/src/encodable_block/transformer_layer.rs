@@ -99,6 +99,20 @@ pub struct StreamOpStates<B: Backend> {
 }
 
 impl<B: Backend> StreamOpStates<B> {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+    ) -> std::io::Result<()> {
+        for state in self.prologue.iter_mut().chain(self.epilogue.iter_mut()).flatten() {
+            match state {
+                StreamOpState::NGramInjection(state) => state.checkpoint(io, context)?,
+            }
+        }
+        Ok(())
+    }
+
     pub fn encode_accept(
         &mut self,
         accepted_indices: &[u32],

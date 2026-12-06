@@ -1,3 +1,5 @@
+#[cfg(not(target_family = "wasm"))]
+mod checkpoint;
 use std::{pin::Pin, sync::Arc, time::Duration};
 
 use futures::{Stream, StreamExt, stream};
@@ -43,6 +45,8 @@ pub struct Session {
     instance: Arc<dyn ChatTokenBackendInstance>,
     state: Box<dyn State>,
     encoding: Encoding,
+    #[cfg(not(target_family = "wasm"))]
+    encoding_identity: [u8; 32],
     input: StreamInput,
     stop_token_ids: Box<[u64]>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -116,6 +120,11 @@ impl Session {
             instance,
             state,
             encoding,
+            #[cfg(not(target_family = "wasm"))]
+            encoding_identity: *blake3::hash(
+                &serde_json::to_vec(&(&model.identifier, &model.encoding)).map_err(ChatSessionError::backend)?,
+            )
+            .as_bytes(),
             input: StreamInput::default(),
             stop_token_ids,
             #[cfg(any(target_os = "macos", target_os = "ios"))]

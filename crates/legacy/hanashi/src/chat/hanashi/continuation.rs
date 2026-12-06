@@ -6,7 +6,59 @@ use token_stream_parser::{Parser as _, reduction::ReductionParserSection, token_
 
 use super::{Error, HanashiEncodingImpl, config::HanashiConfig};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ContinuationCheckpoint {
+    state: crate::chat::State,
+    decode_ids: Vec<u32>,
+    decode_prefix: String,
+    decode_prefix_index: usize,
+}
+
+impl ContinuationCheckpoint {
+    pub fn token_count(&self) -> usize {
+        self.state.tokens.len()
+    }
+}
+
 impl HanashiEncodingImpl {
+    pub fn continuation_checkpoint(&self) -> ContinuationCheckpoint {
+        ContinuationCheckpoint {
+            state: self.state.clone(),
+            decode_ids: self.tokenizer_decode_ids.clone(),
+            decode_prefix: self.tokenizer_decode_prefix.clone(),
+            decode_prefix_index: self.tokenizer_decode_prefix_index,
+        }
+    }
+
+    pub fn resume_continuation(
+        &self,
+        saved: ContinuationCheckpoint,
+    ) -> Result<Self, Error> {
+        let mut next = self.empty_copy()?;
+        if saved.decode_prefix_index > saved.decode_ids.len() {
+            return Err(Error::InvalidStreamedContent);
+        }
+        if self.config.rendering.jinja.preamble_control_key.is_some() {
+            if saved
+                .state
+                .messages
+                .iter()
+                .any(|m| m.content.iter().any(|b| matches!(b, ChatContentBlock::Tools { .. })))
+            {
+                next.parser.set_variable("tools", serde_json::Value::Bool(true));
+            }
+            for token in &saved.state.tokens {
+                next.push_token_to_parser(token, true)?;
+            }
+            next.parser.flush_extraction();
+        }
+        next.state = saved.state;
+        next.tokenizer_decode_ids = saved.decode_ids;
+        next.tokenizer_decode_prefix = saved.decode_prefix;
+        next.tokenizer_decode_prefix_index = saved.decode_prefix_index;
+        Ok(next)
+    }
+
     /// Append a rendered continuation without replacing any sampled prefix token IDs.
     /// Returns None without changing state when the history or message boundary is incompatible.
     pub fn try_append(

@@ -20,6 +20,8 @@ use crate::{
 };
 pub use crate::{config::model::generation::GenerationConfig, utils::strict_serde::Unsupported};
 
+#[cfg(not(target_family = "wasm"))]
+pub mod checkpoint;
 pub mod grammar;
 pub mod state;
 pub mod stream;

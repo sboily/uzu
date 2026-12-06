@@ -80,6 +80,7 @@ wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
 uuid.workspace = true
 

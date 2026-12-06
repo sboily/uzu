@@ -16,6 +16,11 @@ pub struct LanguageModelState<B: Backend> {
 }
 
 impl<B: Backend> LanguageModelState<B> {
+    /// Number of accepted transformer positions, including positions occupied by images.
+    pub fn context_length(&self) -> u32 {
+        self.transformer_state.context_length()
+    }
+
     pub fn tokens(&self) -> &[u64] {
         &self.tokens
     }

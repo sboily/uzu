@@ -132,6 +132,55 @@ pub struct ChatSession {
     tool_registry: Option<Arc<Mutex<ToolRegistry>>>,
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl ChatSession {
+    /// Atomically stores a completed local turn, including conversation content, at the supplied path.
+    pub async fn save_checkpoint(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), ChatSessionError> {
+        self.checkpoint_file(path.into(), false).await
+    }
+
+    /// Resumes an idle session on the same device with the same model, draft and context window.
+    /// Register tool implementations before restoring. The checkpoint contains the conversation
+    /// and its inference state; application callbacks remain owned by the caller.
+    /// A failed restore preserves the current session.
+    pub async fn restore_checkpoint(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), ChatSessionError> {
+        self.checkpoint_file(path.into(), true).await
+    }
+
+    async fn checkpoint_file(
+        &self,
+        path: std::path::PathBuf,
+        restore: bool,
+    ) -> Result<(), ChatSessionError> {
+        let idle = self.state.clone().lock_owned().await;
+        if *idle != ChatSessionState::Idle {
+            return Err(ChatSessionError::UnableToPerformOperationInCurrentState {});
+        }
+        let mut instance = self.instance.clone().lock_owned().await;
+        let mut history = self.messages.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let _idle = idle;
+            let Instance::Token(session) = &mut *instance else {
+                return Err(ChatSessionError::backend("backend does not support local chat checkpoints"));
+            };
+            if restore {
+                *history = session.restore_checkpoint(&path)?;
+            } else {
+                session.save_checkpoint(&history, &path)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(ChatSessionError::backend)?
+    }
+}
+
 impl ChatSession {
     pub async fn new(
         backend: Arc<dyn Backend>,

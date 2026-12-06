@@ -62,6 +62,7 @@ bindings-wasm = [
 ]
 
 [dependencies]
+blake3.workspace = true
 bindings-types = { workspace = true, optional = true }
 bindings.workspace = true
 uzu-engine.workspace = true

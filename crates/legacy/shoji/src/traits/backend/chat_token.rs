@@ -59,6 +59,25 @@ pub trait Instance:
         StreamMetrics = StreamMetrics,
     >
 {
+    #[cfg(not(target_family = "wasm"))]
+    fn write_checkpoint(
+        &self,
+        _state: &mut dyn crate::traits::State,
+        _positions: usize,
+        _writer: &mut dyn std::io::Write,
+    ) -> Result<(), Error> {
+        Err("this backend does not support chat checkpoints".into())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn read_checkpoint(
+        &self,
+        _positions: usize,
+        _reader: &mut dyn std::io::Read,
+    ) -> Result<Box<dyn crate::traits::State>, Error> {
+        Err("this backend does not support chat checkpoints".into())
+    }
+
     fn with_config(
         &self,
         config: ChatConfig,

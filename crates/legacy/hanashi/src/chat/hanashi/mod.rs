@@ -8,6 +8,7 @@ mod token;
 
 use std::{collections::HashSet, sync::Arc};
 
+pub use continuation::ContinuationCheckpoint;
 pub use error::Error;
 use shoji::types::{
     basic::{Token, TokenId},

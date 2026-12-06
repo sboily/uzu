@@ -208,6 +208,75 @@ impl<B: Backend> AttentionState<B> {
 }
 
 impl<B: Backend> MixerState<B> for AttentionState<B> {
+    #[cfg(not(target_family = "wasm"))]
+    fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+        length: u32,
+    ) -> std::io::Result<()> {
+        use crate::{
+            backends::common::{CommandBufferExecutable, CommandBufferPending},
+            engine::language_model::checkpoint::{Transfer, invalid},
+        };
+        let layout = self.kv.layout;
+        for field in [
+            1,
+            layout.head_dim,
+            layout.num_kv_heads,
+            layout.key_alignment,
+            layout.backend_opaque_layout,
+            self.cache.ring_capacity.unwrap_or(0),
+        ] {
+            io.expect(field)?;
+        }
+        if matches!(io, Transfer::Save(_)) && self.cache.context_length != length {
+            return Err(invalid("uncommitted attention state"));
+        }
+        let position = io.number(self.cache.rope_position)?;
+        if position > length {
+            return Err(invalid("invalid RoPE position"));
+        }
+        self.cache.context_length = length;
+        self.cache.rope_position = position;
+        let rows = self.cache.prefix_len();
+        self.prepare(length, 0).map_err(|e| std::io::Error::other(e.to_string()))?;
+        // The last backend-native tile can contain unused or speculative rows.
+        // Populate only its padding with a known accepted row before exporting it.
+        if matches!(io, Transfer::Save(_)) && !rows.is_multiple_of(layout.key_alignment) {
+            let copies: Vec<_> = (rows..rows.next_multiple_of(layout.key_alignment))
+                .map(|destination| Copy {
+                    source: rows - 1,
+                    destination,
+                })
+                .collect();
+            let mut command = context
+                .create_command_buffer(Some("checkpoint tile padding"), None)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            self.kv_cache_update.encode(
+                self.kv.k_codes.as_mut(),
+                Some(self.kv.v_codes.as_mut()),
+                self.kv.k_scales.as_mut(),
+                Some(self.kv.v_scales.as_mut()),
+                &copies,
+                copies.len() as u32,
+                &mut command,
+            );
+            futures::executor::block_on(command.end_encoding().submit().wait_until_completed())
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+        }
+        for buf in [&mut self.kv.k_codes, &mut self.kv.v_codes] {
+            io.buffer::<B>(context, buf.as_mut(), 0..layout.code_bytes(rows))?;
+        }
+        for buf in [&mut self.kv.k_scales, &mut self.kv.v_scales] {
+            io.buffer::<B>(context, buf.as_mut(), 0..layout.scale_bytes(rows))?;
+        }
+        if let Some(indexer) = &mut self.indexer {
+            indexer.checkpoint(io, context, rows)?;
+        }
+        Ok(())
+    }
+
     fn prepare(
         &mut self,
         context_length: u32,

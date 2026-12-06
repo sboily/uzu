@@ -47,6 +47,8 @@ use crate::engine::bridge::{
 pub struct UzuChatTokenBackendInstance<B: Backend> {
     engine: Arc<Engine<B>>,
     model: Arc<LanguageModel<B>>,
+    #[cfg(not(target_family = "wasm"))]
+    checkpoint_identity: Option<[u8; 32]>,
     config: ChatConfig,
     stop_token_ids: Vec<i32>,
     image_pad_token_id: Option<u64>,
@@ -55,6 +57,33 @@ pub struct UzuChatTokenBackendInstance<B: Backend> {
 }
 
 impl<B: Backend> UzuChatTokenBackendInstance<B> {
+    #[cfg(not(target_family = "wasm"))]
+    fn checkpoint_identity(
+        model_path: &std::path::Path,
+        device: Option<&str>,
+    ) -> Result<[u8; 32], ShojiBackendError> {
+        // Bind opaque GPU buffers to this local installation, including filesystem models
+        // that have no registry revision. No model weights need to be reread on resume.
+        let mut files = Vec::new();
+        for name in [
+            "config.json",
+            "tokenizer.json",
+            "model.safetensors",
+            "speculator/config.json",
+            "speculator/model.safetensors",
+            "speculator/shapes.json",
+        ] {
+            let file = model_path.join(name);
+            match std::fs::metadata(&file) {
+                Ok(info) => files.push((name, file.canonicalize()?, info.len(), info.modified()?)),
+                Err(error) if name.starts_with("speculator/") && error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let bytes = serde_json::to_vec(&(env!("CARGO_PKG_VERSION"), B::NAME, device, files))?;
+        Ok(*blake3::hash(&bytes).as_bytes())
+    }
+
     pub async fn new(
         model_path: String,
         config: ChatConfig,
@@ -75,9 +104,13 @@ impl<B: Backend> UzuChatTokenBackendInstance<B> {
         };
         let max_context_length = get_max_context_length(&model, config.context_length.clone());
 
+        #[cfg(not(target_family = "wasm"))]
+        let checkpoint_identity = Self::checkpoint_identity(&model_path, model.checkpoint_device()).ok();
         Ok(Self {
             engine,
             model: Arc::new(model),
+            #[cfg(not(target_family = "wasm"))]
+            checkpoint_identity,
             config,
             stop_token_ids,
             image_pad_token_id: None,
@@ -252,6 +285,45 @@ impl<B: Backend> BackendInstance for UzuChatTokenBackendInstance<B> {
 }
 
 impl<B: Backend> ChatTokenBackendInstance for UzuChatTokenBackendInstance<B> {
+    #[cfg(not(target_family = "wasm"))]
+    fn write_checkpoint(
+        &self,
+        state: &mut dyn State,
+        positions: usize,
+        writer: &mut dyn std::io::Write,
+    ) -> Result<(), ShojiBackendError> {
+        let state = (state as &mut dyn Any)
+            .downcast_mut::<UzuChatTokenBackendInstanceState<B>>()
+            .ok_or("wrong chat backend")?;
+        if state.value.get_mut().context_length() as usize != positions {
+            return Err("checkpoint prefix and accepted GPU positions differ".into());
+        }
+        writer.write_all(&self.checkpoint_identity.ok_or("model checkpoint identity unavailable")?)?;
+        writer.write_all(&state.sampling_seed.to_le_bytes())?;
+        self.model.write_checkpoint(state.value.get_mut(), writer)?;
+        Ok(())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn read_checkpoint(
+        &self,
+        positions: usize,
+        reader: &mut dyn std::io::Read,
+    ) -> Result<Box<dyn State>, ShojiBackendError> {
+        let mut identity = [0; 32];
+        reader.read_exact(&mut identity)?;
+        if Some(identity) != self.checkpoint_identity {
+            return Err("checkpoint belongs to a different model revision or backend".into());
+        }
+        let mut seed = [0; 8];
+        reader.read_exact(&mut seed)?;
+        let state = self.model.read_checkpoint(self.max_context_length, reader)?;
+        if state.context_length() as usize != positions {
+            return Err("checkpoint prefix and accepted GPU positions differ".into());
+        }
+        Ok(Box::new(UzuChatTokenBackendInstanceState::new(state, u64::from_le_bytes(seed))))
+    }
+
     fn with_config(
         &self,
         config: ChatConfig,

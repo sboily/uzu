@@ -39,6 +39,24 @@ pub struct DFlashState<B: Backend> {
 }
 
 impl<B: Backend> DFlashState<B> {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+        length: u32,
+    ) -> std::io::Result<()> {
+        if matches!(io, crate::engine::language_model::checkpoint::Transfer::Save(_)) && self.context_length != length {
+            return Err(crate::engine::language_model::checkpoint::invalid("uncommitted model state"));
+        }
+        io.expect(self.layer_states.len() as u32)?;
+        for layer in &mut self.layer_states {
+            layer.checkpoint(io, context, length)?;
+        }
+        self.context_length = length;
+        Ok(())
+    }
+
     pub fn context_length(&self) -> u32 {
         self.context_length
     }

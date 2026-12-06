@@ -208,6 +208,10 @@ impl<B: Backend> Indexer<B> {
 }
 
 pub struct IndexerCache<B: Backend> {
+    #[cfg(not(target_family = "wasm"))]
+    compression_ratio: u32,
+    #[cfg(not(target_family = "wasm"))]
+    head_dim: u32,
     unpooled_keys: B::GlobalGpuBuffer,
     block_codes: B::GlobalGpuBuffer,
     block_scales: B::GlobalGpuBuffer,
@@ -216,6 +220,25 @@ pub struct IndexerCache<B: Backend> {
 }
 
 impl<B: Backend> IndexerCache<B> {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn checkpoint(
+        &mut self,
+        io: &mut crate::engine::language_model::checkpoint::Transfer<'_>,
+        context: &B::Context,
+        length: u32,
+    ) -> std::io::Result<()> {
+        let tail = (length % self.compression_ratio) as usize;
+        let blocks = (length / self.compression_ratio) as usize;
+        let offset = ATTENTION_SUFFIX_CAPACITY as usize;
+        let dim = self.head_dim as usize;
+        io.buffer::<B>(context, &mut self.unpooled_keys, 0..tail * dim * 2)?;
+        if let Some(coords) = &mut self.unpooled_rope_coordinates {
+            io.buffer::<B>(context, coords, 0..tail * 12)?;
+        }
+        io.buffer::<B>(context, &mut self.block_codes, offset * dim..(offset + blocks) * dim)?;
+        io.buffer::<B>(context, &mut self.block_scales, offset * 2..(offset + blocks) * 2)
+    }
+
     pub fn new(
         config: &SparseAttentionIndexerConfig,
         rope_kind: RoPEKind,
@@ -227,6 +250,10 @@ impl<B: Backend> IndexerCache<B> {
         let unpooled_rows = (ATTENTION_SUFFIX_CAPACITY + config.compression_ratio - 1) as usize;
         let block_rows = (max_elements / config.compression_ratio + ATTENTION_SUFFIX_CAPACITY) as usize;
         Ok(Self {
+            #[cfg(not(target_family = "wasm"))]
+            compression_ratio: config.compression_ratio,
+            #[cfg(not(target_family = "wasm"))]
+            head_dim: config.head_dim,
             unpooled_keys: context.create_buffer_gpu(unpooled_rows * head_dim * DataType::BF16.size_in_bytes())?,
             block_codes: context.create_buffer_gpu(block_rows * head_dim)?,
             block_scales: context.create_buffer_gpu(block_rows * DataType::BF16.size_in_bytes())?,
