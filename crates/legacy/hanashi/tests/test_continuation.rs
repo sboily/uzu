@@ -187,6 +187,21 @@ fn formatting_and_sampled_token_ids_survive_repeated_tool_continuations() {
 }
 
 #[test]
+fn qwen4_appends_authoritative_system_updates_after_a_reply() {
+    let mut encoding = encoding(HanashiConfig::Qwen4);
+    let mut messages = history();
+    encoding.encode(messages.clone()).unwrap();
+    decode(&mut encoding, "First answer.<|im_end|>");
+    let sampled = encoding.state().tokens.clone();
+    messages.push(encoding.state().messages.last().unwrap().clone());
+    messages.push(ChatMessage::system().with_text("Additional tools are available.".into()));
+    messages.push(ChatMessage::user().with_text("Use the new tool.".into()));
+    assert!(encoding.try_append(&messages).unwrap().is_some());
+    assert_eq!(&encoding.state().tokens[..sampled.len()], sampled);
+    assert!(encoding.state().text().contains("<|im_start|>system\nAdditional tools are available.<|im_end|>"));
+}
+
+#[test]
 fn qwen4_preserves_tool_arguments_and_orders_results_by_call_id() {
     let mut encoding = encoding(HanashiConfig::Qwen4);
     let mut history = history();

@@ -109,7 +109,7 @@
         "parsing": "qwen3.6",
         "rendering": "qwen4",
         "tokens": "qwen4",
-        "ordering": "default"
+        "ordering": "qwen4"
     },
     {
         "name": "muse-glimmer",

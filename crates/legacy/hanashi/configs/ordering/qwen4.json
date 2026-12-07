@@ -1,0 +1,33 @@
+{
+    "initial": [
+        "system",
+        "developer",
+        "user"
+    ],
+    "transitions": {
+        "system": [
+            "developer",
+            "user",
+            "tool"
+        ],
+        "developer": [
+            "user",
+            "system"
+        ],
+        "user": [
+            "assistant",
+            "user"
+        ],
+        "assistant": [
+            "assistant",
+            "tool",
+            "user",
+            "system"
+        ],
+        "tool": [
+            "tool",
+            "assistant",
+            "user"
+        ]
+    }
+}
