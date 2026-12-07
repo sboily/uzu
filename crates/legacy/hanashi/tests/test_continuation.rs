@@ -194,11 +194,16 @@ fn qwen4_appends_authoritative_system_updates_after_a_reply() {
     decode(&mut encoding, "First answer.<|im_end|>");
     let sampled = encoding.state().tokens.clone();
     messages.push(encoding.state().messages.last().unwrap().clone());
-    messages.push(ChatMessage::system().with_text("Additional tools are available.".into()));
+    let mut definitions = messages[1].tool_namespaces();
+    let ToolDescription::Function { tool_function } = &mut definitions[0].tools[0];
+    tool_function.name = "weather".into();
+    messages.push(ChatMessage::system().with_text("Additional tools are available.".into()).with_tool_namespaces(definitions));
     messages.push(ChatMessage::user().with_text("Use the new tool.".into()));
     assert!(encoding.try_append(&messages).unwrap().is_some());
     assert_eq!(&encoding.state().tokens[..sampled.len()], sampled);
-    assert!(encoding.state().text().contains("<|im_start|>system\nAdditional tools are available.<|im_end|>"));
+    let rendered = encoding.state().text();
+    assert!(rendered.contains("<|im_start|>system\nAdditional tools are available.\n\n# Tools"));
+    assert!(rendered.contains("\"name\":\"weather\"") || rendered.contains("\"name\": \"weather\""));
 }
 
 #[test]
