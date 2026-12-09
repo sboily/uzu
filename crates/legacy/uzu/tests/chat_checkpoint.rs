@@ -55,8 +55,9 @@ async fn child() {
     let (_view, model) = if env::var_os("UZU_CHECKPOINT_TARGET_ONLY").is_some() {
         use uzu::types::model::{ModelAccessibility, ModelSource};
         let view = tempfile::tempdir().unwrap();
-        let directory = engine.model_path(&model).await.unwrap();
-        for entry in fs::read_dir(directory).unwrap() {
+        // Held with the view: its links point into the managed checkout.
+        let checkout = engine.checkpoint(&model).await.unwrap();
+        for entry in fs::read_dir(checkout.path()).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name() != "speculator" {
                 std::os::unix::fs::symlink(entry.path(), view.path().join(entry.file_name())).unwrap();
@@ -68,7 +69,7 @@ async fn child() {
                 path: view.path().to_string_lossy().into_owned(),
             },
         };
-        (Some(view), model)
+        (Some((view, checkout)), model)
     } else {
         (None, model)
     };

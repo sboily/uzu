@@ -9,9 +9,12 @@ use std::{
 use futures::executor::block_on;
 
 use super::{LanguageModel, state::LanguageModelState};
-use crate::backends::common::{
-    Backend, BufferMut, BufferRef, CommandBufferEncoding, CommandBufferExecutable, CommandBufferPending, Context,
-    CpuBuffer, GpuBuffer,
+use crate::{
+    backends::common::{
+        Backend, BufferMut, BufferRef, CommandBufferEncoding, CommandBufferExecutable, CommandBufferPending, Context,
+        CpuBuffer, GpuBuffer,
+    },
+    encodable_block::mixer::attention::ATTENTION_SUFFIX_CAPACITY,
 };
 
 pub enum Transfer<'a> {
@@ -122,7 +125,7 @@ impl<B: Backend> LanguageModel<B> {
         let length = io.number(state.transformer_state.context_length())?;
         if length == 0
             || length > state.max_context_length.or(self.max_context_length()).unwrap_or(u32::MAX)
-            || length > u32::MAX - 2048
+            || length > u32::MAX - 2 * ATTENTION_SUFFIX_CAPACITY
         {
             return Err(invalid("invalid checkpoint context length"));
         }
